@@ -4,49 +4,63 @@ services:
     image: mysql:8.0
     container_name: taskmanager-db
     restart: unless-stopped
-    environment:
-      MYSQL_ROOT_PASSWORD: rootpassword
-      MYSQL_DATABASE: taskdb
-    ports:
-      - "3306:3306"
+    env_file: .env                          # loads MYSQL_* vars from .env
     volumes:
       - db_data:/var/lib/mysql
-      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks:
+      - backend-net
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "--silent"]
       interval: 10s
       timeout: 5s
       retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 512m
 
   # -------- Backend API --------
   backend:
     build: ./backend
     container_name: taskmanager-backend
     restart: unless-stopped
-    environment:
-      DB_HOST: db
-      DB_USER: root
-      DB_PASSWORD: rootpassword
-      DB_NAME: taskdb
-      PORT: 3001
-    ports:
-      - "3001:3001"
+    env_file: .env                          # loads DB_*, PORT, NODE_ENV, ALLOWED_ORIGIN
     depends_on:
       db:
         condition: service_healthy
+    networks:
+      - backend-net
+      - frontend-net
+    deploy:
+      resources:
+        limits:
+          memory: 256m
 
-  # -------- Frontend --------
+  # -------- Frontend (nginx) --------
   frontend:
     build:
       context: ./frontend
       args:
-        REACT_APP_API_URL: http://localhost:3001/api
+        REACT_APP_API_URL: /api             # nginx proxies /api -> backend (same-origin)
     container_name: taskmanager-frontend
     restart: unless-stopped
     ports:
       - "3000:80"
     depends_on:
       - backend
+    networks:
+      - frontend-net
+    deploy:
+      resources:
+        limits:
+          memory: 128m
 
 volumes:
   db_data:
+
+networks:
+  backend-net:
+    driver: bridge
+  frontend-net:
+    driver: bridge

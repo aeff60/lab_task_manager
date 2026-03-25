@@ -1,20 +1,46 @@
 const express = require("express");
 const cors = require("cors");
+const helmet = require("helmet");
+const rateLimit = require("express-rate-limit");
 const mysql = require("mysql2/promise");
 
 const app = express();
-app.use(cors());
-app.use(express.json());
+const isProd = process.env.NODE_ENV === "production";
+
+// Security headers
+app.use(helmet());
+
+// CORS — restricted to frontend origin
+const allowedOrigin = process.env.ALLOWED_ORIGIN || "http://localhost:3000";
+app.use(cors({ origin: allowedOrigin }));
+
+// Body size limit (prevent large-payload attacks)
+app.use(express.json({ limit: "10kb" }));
+
+// Rate limiting — 100 requests per 15 minutes per IP
+const limiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 100,
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+app.use("/api/", limiter);
 
 // MySQL connection pool
 const pool = mysql.createPool({
   host: process.env.DB_HOST || "db",
-  user: process.env.DB_USER || "root",
-  password: process.env.DB_PASSWORD || "rootpassword",
+  user: process.env.DB_USER || "taskuser",
+  password: process.env.DB_PASSWORD,
   database: process.env.DB_NAME || "taskdb",
   waitForConnections: true,
   connectionLimit: 10,
 });
+
+// Helper: hide internal error details in production
+function errorResponse(res, status, message, err) {
+  console.error(err);
+  res.status(status).json({ error: isProd ? message : (err.message || message) });
+}
 
 // Health check
 app.get("/api/health", async (req, res) => {
@@ -34,7 +60,7 @@ app.get("/api/tasks", async (req, res) => {
     );
     res.json(rows);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    errorResponse(res, 500, "Failed to retrieve tasks", err);
   }
 });
 
@@ -54,7 +80,7 @@ app.post("/api/tasks", async (req, res) => {
     ]);
     res.status(201).json(rows[0]);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    errorResponse(res, 500, "Failed to create task", err);
   }
 });
 
@@ -73,7 +99,7 @@ app.patch("/api/tasks/:id", async (req, res) => {
     if (rows.length === 0) return res.status(404).json({ error: "Not found" });
     res.json(rows[0]);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    errorResponse(res, 500, "Failed to update task", err);
   }
 });
 
@@ -89,11 +115,11 @@ app.delete("/api/tasks/:id", async (req, res) => {
       return res.status(404).json({ error: "Not found" });
     res.json({ message: "Deleted" });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    errorResponse(res, 500, "Failed to delete task", err);
   }
 });
 
 const PORT = process.env.PORT || 3001;
 app.listen(PORT, () => {
-  console.log(`Backend API running on port ${PORT}`);
+  console.log(`Backend API running on port ${PORT} [${process.env.NODE_ENV || "development"}]`);
 });
